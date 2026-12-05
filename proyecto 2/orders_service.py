@@ -159,3 +159,27 @@ async def registrar_contacto(datos: dict, x_gateway_secret: str = Header(default
         "id": str(res.inserted_id) if db is not None else "msg_01",
         "estado": "RECIBIDO"
     }
+
+# -- VER SI FUNCIONA O SE QUITA --
+
+@app.get("/orders/{order_id}")
+async def obtener_orden(order_id: str,x_gateway_secret: str = Header(default="")):
+
+    validar_secreto_gateway(x_gateway_secret, f"/orders/{order_id}")
+    try:
+        orden = await db.orders.find_one({"_id": ObjectId(order_id)})
+        if not orden:
+            raise HTTPException(status_code=404, detail="Pedido no encontrado")
+        orden["_id"] = str(orden["_id"])
+
+        return orden
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error obteniendo pedido {order_id}: {e}")
+
+        raise HTTPException(status_code=500, detail="Error obteniendo pedido")
+
+# -- VER SI FUNCIONA O SE QUITA --
+
