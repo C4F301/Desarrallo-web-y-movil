@@ -19,7 +19,12 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s [AUTH] %(message)s",
 log = logging.getLogger("auth")
 
 MONGODB_URL = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
-AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET", "demo-secret")
+# -- 
+AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET")
+
+if not AUTH_INTROSPECTION_SECRET:
+    raise RuntimeError("AUTH_INTROSPECTION_SECRET no configurado")
+# --
 
 client: AsyncIOMotorClient = None
 db = None
