@@ -88,9 +88,7 @@ async def crear_orden(
             except Exception as e:
                 logger.warning(f"Error consultando MongoDB para id={p_id}: {e}")
 
-        # 2. Si no se encontró en DB usar el precio enviado desde el frontend
-        if precio_item == 0.0 and item.precio:
-            precio_item = float(item.precio)
+        # -- BORRADO -- GUARDADO EN DS -- RECORDAR --
 
         # 3. Si es pizza personalizada
         if precio_item == 0.0 and item.personalizada:
@@ -101,7 +99,7 @@ async def crear_orden(
 
         # 4. Respaldo por defecto en caso de no hallar precio
         if precio_item == 0.0:
-            precio_item = 9500.0
+            raise HTTPException(status_code=400, detail = f"No se encontro el proceio oficial del producto {p_id}")
 
         total_calculado += precio_item * item.cantidad
 
