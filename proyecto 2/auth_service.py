@@ -3,9 +3,17 @@ from contextlib import asynccontextmanager
 import os
 import logging
 import secrets
+# --
+from passlib.context import CryptContext
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel
 from motor.motor_asyncio import AsyncIOMotorClient
+
+# --
+pwd_context = CryptContext (
+    schemes = ["bcrypt"],
+    deprecated = "auto"
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [AUTH] %(message)s", datefmt="%H:%M:%S")
 log = logging.getLogger("auth")
@@ -26,7 +34,8 @@ async def lifespan(app: FastAPI):
         await db.users.insert_one({
             "nombre": "Juan Pérez",
             "email": "juan@correo.cl",
-            "password": "123",
+            # --
+            "password": pwd_context.hash("123"),
             "roles": ["cliente"]
         })
     log.info("Conectado a MongoDB (%s) base=pizzeria coleccion=users", MONGODB_URL)
@@ -69,11 +78,12 @@ async def register(req: RegisterRequest):
         log.warning("Registro RECHAZADO: email=%s ya existe -> 400", req.email)
         raise HTTPException(status_code=400, detail="El correo ya está registrado")
 
+    # --
     roles = ["cliente"]
     res = await db.users.insert_one({
         "nombre": req.nombre,
         "email": req.email,
-        "password": req.password,
+        "password": pwd_context.hash(req.password),
         "roles": roles
     })
     nuevo_id = str(res.inserted_id)
@@ -94,7 +104,7 @@ async def login(req: LoginRequest):
     log.info("Login solicitado para usuario=%s", req.username)
     log.info("MongoDB: db.users.find_one(email=%s)", req.username)
     user = await db.users.find_one({"email": req.username})
-    if not user or user["password"] != req.password:
+    if not user or not pwd_context.verify(req.password, user["password"]):
         log.warning("Login FALLIDO usuario=%s -> 401", req.username)
         raise HTTPException(status_code=401, detail="Credenciales inválidas o cuenta no creada")
 
