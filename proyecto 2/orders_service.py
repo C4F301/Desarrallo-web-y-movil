@@ -73,20 +73,39 @@ async def crear_orden(
         p_id = item.product_id or item.id
         precio_item = 0.0
 
-        # 1. Intentar obtener el precio desde MongoDB si hay un ID válido
         if p_id and db is not None:
             try:
-                logger.info(f"MongoDB find_one en 'pizzas' con _id={p_id}")
-                prod = await db.pizzas.find_one({"_id": ObjectId(p_id)})
+
+                prod = await db.pizzas.find_one({
+                    "_id": ObjectId(p_id)
+                })
+
                 if not prod:
-                    logger.info(f"MongoDB find_one en 'combos' con _id={p_id}")
-                    prod = await db.combos.find_one({"_id": ObjectId(p_id)})
+                    prod = await db.combos.find_one({
+                        "_id": ObjectId(p_id)
+                    })
 
                 if prod and "precio" in prod:
                     precio_item = float(prod["precio"])
-                    logger.info(f"Precio obtenido desde MongoDB para id={p_id}: {precio_item}")
-            except Exception as e:
-                logger.warning(f"Error consultando MongoDB para id={p_id}: {e}")
+
+                else:
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Producto {p_id} no encontrado"
+                    )
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            logger.error(
+                f"Error consultando producto {p_id}: {e}"
+            )
+
+            raise HTTPException(
+                status_code=503,
+                detail="No fue posible consultar el catálogo"
+            )
 
         # -- BORRADO -- GUARDADO EN DS -- RECORDAR --
 
