@@ -20,12 +20,7 @@ app.add_middleware(
 AUTH_URL = os.getenv("AUTH_URL", "http://127.0.0.1:8001")
 INVENTORY_URL = os.getenv("INVENTORY_URL", "http://127.0.0.1:8002")
 ORDERS_URL = os.getenv("ORDERS_URL", "http://127.0.0.1:8003")
-# --
-SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET")
-
-if not SHARED_SECRET:
-    raise RuntimeError("BACKEND_SHARED_SECRET no configurado")
-# --
+SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido")
 AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET", "demo-secret")
 
 # El catálogo (inventory GET), login, registro y contacto son públicos.
