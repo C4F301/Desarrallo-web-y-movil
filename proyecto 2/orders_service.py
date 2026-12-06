@@ -107,7 +107,7 @@ async def crear_orden(
                 detail="No fue posible consultar el catálogo"
             )
 
-        # -- BORRADO -- GUARDADO EN DS -- RECORDAR --
+        # BORRADO GUARDADO EN DS RECORDAR 
 
         # 3. Si es pizza personalizada
         if precio_item == 0.0 and item.personalizada:
@@ -118,7 +118,10 @@ async def crear_orden(
 
         # 4. Respaldo por defecto en caso de no hallar precio
         if precio_item == 0.0:
-            raise HTTPException(status_code=400, detail = f"No se encontro el proceio oficial del producto {p_id}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"No se encontró el precio oficial del producto {p_id}"
+            )
 
         total_calculado += precio_item * item.cantidad
 
@@ -160,26 +163,48 @@ async def registrar_contacto(datos: dict, x_gateway_secret: str = Header(default
         "estado": "RECIBIDO"
     }
 
-# -- VER SI FUNCIONA O SE QUITA --
+# VER SI FUNCIONA O SE QUITA 
 
 @app.get("/orders/{order_id}")
-async def obtener_orden(order_id: str,x_gateway_secret: str = Header(default="")):
+async def obtener_orden(
+    order_id: str,
+    x_gateway_secret: str = Header(default="")
+):
 
-    validar_secreto_gateway(x_gateway_secret, f"/orders/{order_id}")
+    validar_secreto_gateway(
+        x_gateway_secret,
+        f"/orders/{order_id}"
+    )
+
     try:
-        orden = await db.orders.find_one({"_id": ObjectId(order_id)})
+
+        orden = await db.orders.find_one(
+            {"_id": ObjectId(order_id)}
+        )
+
         if not orden:
-            raise HTTPException(status_code=404, detail="Pedido no encontrado")
+            raise HTTPException(
+                status_code=404,
+                detail="Pedido no encontrado"
+            )
+
         orden["_id"] = str(orden["_id"])
 
         return orden
 
     except HTTPException:
         raise
+
     except Exception as e:
-        logger.error(f"Error obteniendo pedido {order_id}: {e}")
 
-        raise HTTPException(status_code=500, detail="Error obteniendo pedido")
+        logger.error(
+            f"Error obteniendo pedido {order_id}: {e}"
+        )
 
-# -- VER SI FUNCIONA O SE QUITA --
+        raise HTTPException(
+            status_code=500,
+            detail="Error obteniendo pedido"
+        )
+
+# VER SI FUNCIONA O SE QUITA 
 
