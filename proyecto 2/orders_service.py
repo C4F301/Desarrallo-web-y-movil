@@ -67,96 +67,140 @@ async def crear_orden(
     PRECIOS_BASE_CUSTOM = {"mediana": 7000, "familiar": 10000, "familiar xl": 13000}
     PRECIO_EXTRA = 1000
 
+    ################
     total_calculado = 0.0
 
     for item in pedido.items:
+
         p_id = item.product_id or item.id
         precio_item = 0.0
 
-if p_id and db is not None:
+        if p_id and db is not None:
 
-    try:
+            try:
 
-        prod = await db.pizzas.find_one({
-            "_id": ObjectId(p_id)
-        })
+                prod = await db.pizzas.find_one({
+                    "_id": ObjectId(p_id)
+                })
 
-        if not prod:
+                if not prod:
 
-            prod = await db.combos.find_one({
-                "_id": ObjectId(p_id)
-            })
+                    prod = await db.combos.find_one({
+                        "_id": ObjectId(p_id)
+                    })
 
-        if prod and "precio" in prod:
+                if prod and "precio" in prod:
 
-            precio_item = float(prod["precio"])
+                    precio_item = float(prod["precio"])
 
-        else:
+                else:
 
-            raise HTTPException(
-                status_code=404,
-                detail=f"Producto {p_id} no encontrado"
+                    raise HTTPException(
+                        status_code=404,
+                        detail=f"Producto {p_id} no encontrado"
+                    )
+
+            except HTTPException:
+
+                raise
+
+            except Exception as e:
+
+                logger.error(
+                    f"Error consultando producto {p_id}: {e}"
+                )
+
+                raise HTTPException(
+                    status_code=503,
+                    detail="No fue posible consultar el catálogo"
+                )
+
+        if precio_item == 0.0 and item.personalizada:
+
+            tamano_key = (
+                item.personalizada.tamano or "familiar"
+            ).lower()
+
+            base = PRECIOS_BASE_CUSTOM.get(
+                tamano_key,
+                10000
             )
 
-    except HTTPException:
+            extras_costo = (
+                len(item.personalizada.extras or [])
+                * PRECIO_EXTRA
+            )
 
-        raise
-
-    except Exception as e:
-
-        logger.error(
-            f"Error consultando producto {p_id}: {e}"
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="No fue posible consultar el catálogo"
-        )
-
-        # BORRADO GUARDADO EN DS RECORDAR 
-
-        # 3. Si es pizza personalizada
-        if precio_item == 0.0 and item.personalizada:
-            tamano_key = (item.personalizada.tamano or "familiar").lower()
-            base = PRECIOS_BASE_CUSTOM.get(tamano_key, 10000)
-            extras_costo = len(item.personalizada.extras or []) * PRECIO_EXTRA
             precio_item = base + extras_costo
 
-        # 4. Respaldo por defecto en caso de no hallar precio
         if precio_item == 0.0:
+
             raise HTTPException(
                 status_code=400,
                 detail=f"No se encontró el precio oficial del producto {p_id}"
             )
 
-        total_calculado += precio_item * item.cantidad
+        total_calculado += (
+            precio_item * item.cantidad
+        )
 
     doc_orden = {
+
         "items": [item.model_dump() for item in pedido.items],
+
         "tipo_entrega": pedido.tipo_entrega,
+
         "direccion": pedido.direccion,
+
         "local_id": pedido.local_id,
+
         "cliente_id": x_user_id or None,
+
         "total": total_calculado,
+
         "estado": "PENDIENTE_PAGO"
+
     }
-    
+
     try:
-        logger.info(f"MongoDB insert_one en 'orders' (total={total_calculado}, cliente={x_user_id})")
-        res = await db.orders.insert_one(doc_orden)
+
+        logger.info(
+            f"MongoDB insert_one en 'orders' (total={total_calculado}, cliente={x_user_id})"
+        )
+
+        res = await db.orders.insert_one(
+            doc_orden
+        )
+
         nuevo_id = str(res.inserted_id)
-        logger.info(f"MongoDB insert_one en 'orders' exitoso: _id={nuevo_id}")
+
+        logger.info(
+            f"MongoDB insert_one en 'orders' exitoso: _id={nuevo_id}"
+        )
+
     except Exception as e:
-        logger.error(f"MongoDB ERROR al insertar la orden: {e}")
-        raise HTTPException(status_code=503, detail="No se pudo guardar el pedido en la base de datos")
+
+        logger.error(
+            f"MongoDB ERROR al insertar la orden: {e}"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="No se pudo guardar el pedido en la base de datos"
+        )
 
     return {
-        "id": nuevo_id,
-        "estado": "PENDIENTE_PAGO",
-        "total": total_calculado,
-        "moneda": "CLP"
-    }
 
+        "id": nuevo_id,
+
+        "estado": "PENDIENTE_PAGO",
+
+        "total": total_calculado,
+
+        "moneda": "CLP"
+
+    }
+##################
 @app.post("/contact", status_code=status.HTTP_201_CREATED)
 async def registrar_contacto(datos: dict, x_gateway_secret: str = Header(default="")):
     validar_secreto_gateway(x_gateway_secret, "/contact")
