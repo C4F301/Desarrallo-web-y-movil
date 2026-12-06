@@ -146,23 +146,23 @@ async def crear_orden(
 
     items_guardados = []
 
-for item in pedido.items:
+    for item in pedido.items:
 
     ##############
 
-    items_guardados.append({
+        items_guardados.append({
 
-        "product_id": item.product_id or item.id,
+            "product_id": item.product_id or item.id,
 
-        "cantidad": item.cantidad,
+            "cantidad": item.cantidad,
 
-        "personalizada": (
-            item.personalizada.model_dump()
-            if item.personalizada
-            else None
-        )
+            "personalizada": (
+                item.personalizada.model_dump()
+                if item.personalizada
+                else None
+            )
 
-    })
+        })
 
     #################
 
