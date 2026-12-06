@@ -82,20 +82,24 @@ if p_id and db is not None:
         })
 
         if not prod:
+
             prod = await db.combos.find_one({
                 "_id": ObjectId(p_id)
             })
 
         if prod and "precio" in prod:
+
             precio_item = float(prod["precio"])
 
         else:
+
             raise HTTPException(
                 status_code=404,
                 detail=f"Producto {p_id} no encontrado"
             )
 
     except HTTPException:
+
         raise
 
     except Exception as e:
@@ -108,16 +112,6 @@ if p_id and db is not None:
             status_code=503,
             detail="No fue posible consultar el catálogo"
         )
-
-        except Exception as e:
-            logger.error(
-                f"Error consultando producto {p_id}: {e}"
-            )
-
-            raise HTTPException(
-                status_code=503,
-                detail="No fue posible consultar el catálogo"
-            )
 
         # BORRADO GUARDADO EN DS RECORDAR 
 
