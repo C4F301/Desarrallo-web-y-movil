@@ -73,29 +73,41 @@ async def crear_orden(
         p_id = item.product_id or item.id
         precio_item = 0.0
 
-        if p_id and db is not None:
-            try:
+if p_id and db is not None:
 
-                prod = await db.pizzas.find_one({
-                    "_id": ObjectId(p_id)
-                })
+    try:
 
-                if not prod:
-                    prod = await db.combos.find_one({
-                        "_id": ObjectId(p_id)
-                    })
+        prod = await db.pizzas.find_one({
+            "_id": ObjectId(p_id)
+        })
 
-                if prod and "precio" in prod:
-                    precio_item = float(prod["precio"])
+        if not prod:
+            prod = await db.combos.find_one({
+                "_id": ObjectId(p_id)
+            })
 
-                else:
-                    raise HTTPException(
-                        status_code=404,
-                        detail=f"Producto {p_id} no encontrado"
-                    )
+        if prod and "precio" in prod:
+            precio_item = float(prod["precio"])
 
-        except HTTPException:
-            raise
+        else:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Producto {p_id} no encontrado"
+            )
+
+    except HTTPException:
+        raise
+
+    except Exception as e:
+
+        logger.error(
+            f"Error consultando producto {p_id}: {e}"
+        )
+
+        raise HTTPException(
+            status_code=503,
+            detail="No fue posible consultar el catálogo"
+        )
 
         except Exception as e:
             logger.error(
