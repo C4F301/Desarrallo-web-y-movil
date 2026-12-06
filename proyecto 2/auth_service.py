@@ -30,10 +30,10 @@ async def lifespan(app: FastAPI):
     global client, db
     client = AsyncIOMotorClient(MONGODB_URL)
     db = client["pizzeria"]
-    if not await db.users.find_one({"email": "juan@correo.cl"}):
+    if not await db.users.find_one({"email": "usuario@correo.cl"}):
         await db.users.insert_one({
-            "nombre": "Juan Pérez",
-            "email": "juan@correo.cl",
+            "nombre": "Nombre de usuario",
+            "email": "usuario@correo.cl",
             # --
             "password": pwd_context.hash("123"),
             "roles": ["cliente"]
