@@ -144,9 +144,31 @@ async def crear_orden(
             precio_item * item.cantidad
         )
 
+    items_guardados = []
+
+for item in pedido.items:
+
+    ##############
+
+    items_guardados.append({
+
+        "product_id": item.product_id or item.id,
+
+        "cantidad": item.cantidad,
+
+        "personalizada": (
+            item.personalizada.model_dump()
+            if item.personalizada
+            else None
+        )
+
+    })
+
+    #################
+
     doc_orden = {
 
-        "items": [item.model_dump() for item in pedido.items],
+        "items": items_guardados,
 
         "tipo_entrega": pedido.tipo_entrega,
 
