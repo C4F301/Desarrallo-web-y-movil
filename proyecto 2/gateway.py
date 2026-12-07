@@ -22,7 +22,7 @@ INVENTORY_URL = os.getenv("INVENTORY_URL", "http://127.0.0.1:8002")
 ORDERS_URL = os.getenv("ORDERS_URL", "http://127.0.0.1:8003")
 CLIENTS_URL = os.getenv("CLIENTS_URL","http://127.0.0.1:8004")
 PAYMENTS_URL = os.getenv("PAYMENTS_URL","http://127.0.0.1:8005")
-SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido")
+SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido") #lo que hace es que el gateway y los microservicios tengan un secreto compartido para que puedan comunicarse entre ellos de manera segura.
 AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET", "demo-secret")
 
 # El catálogo (inventory GET), login, registro y contacto son públicos.
