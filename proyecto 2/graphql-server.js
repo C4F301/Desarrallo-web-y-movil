@@ -107,12 +107,14 @@ const resolvers = {
                 }
 
                 const itemsEnriquecidos = order.items.map(item => ({
-                    productoId: item.producto_id,
-                    nombreSnapshot: item.nombre_snapshot || item.nombre,
-                    precioSnapshot: item.precio_snapshot || item.precio,
+                    productoId: item.product_id,
+                    nombreSnapshot: "",
+                    precioSnapshot: 0,
                     cantidad: item.cantidad,
-                    personalizacion: item.personalizacion ? JSON.stringify(item.personalizacion) : null,
-                    producto: productosMap[item.producto_id] || null
+                    personalizacion: item.personalizada
+                        ? JSON.stringify(item.personalizada)
+                        : null,
+                    producto: productosMap[item.product_id] || null
                 }));
 
                 const esAdminOPersonal = ['ADM', 'PER'].includes(userRole);
