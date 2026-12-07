@@ -20,6 +20,8 @@ app.add_middleware(
 AUTH_URL = os.getenv("AUTH_URL", "http://127.0.0.1:8001")
 INVENTORY_URL = os.getenv("INVENTORY_URL", "http://127.0.0.1:8002")
 ORDERS_URL = os.getenv("ORDERS_URL", "http://127.0.0.1:8003")
+CLIENTS_URL = os.getenv("CLIENTS_URL","http://127.0.0.1:8004")
+PAYMENTS_URL = os.getenv("PAYMENTS_URL","http://127.0.0.1:8005")
 SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido")
 AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET", "demo-secret")
 
@@ -43,10 +45,17 @@ def describir_operacion_bd(service: str, path: str, method: str) -> str:
         return "escritura/persistencia BD (insert_one) en 'orders'"
     if service == "orders" and clean_path == "contact" and method == "POST":
         return "escritura/persistencia BD (insert_one) en 'contactos'"
+    if service == "clients":
+        return "operacion sobre coleccion 'clients'"
+    if service == "payments":
+        return "operaciones sobre coleccion 'payments'"
     return f"operación {method} en servicio '{service}'"
 
 ROLES_REQUERIDOS = {
     ("orders", "POST"): {"cliente", "admin"},
+    ("payments", "POST"): {"cliente", "admin"},
+    ("clients", "GET"): {"cliente", "admin"},
+    ("clients", "PUT"): {"cliente", "admin"},
 }
 
 async def validar_token(token: str) -> dict:
@@ -76,6 +85,10 @@ async def proxy(service: str, path: str, request: Request):
         target_url = f"{INVENTORY_URL}/{clean_path}"
     elif service == "orders":
         target_url = f"{ORDERS_URL}/{clean_path}"
+    elif service == "clients":
+        target_url = f"{CLIENTS_URL}/{clean_path}"
+    elif service == "payments":
+        target_url = f"{PAYMENTS_URL}/{clean_path}"
     elif service == "auth" and clean_path in ("login", "register"):
         target_url = f"{AUTH_URL}/{clean_path}"
     else:
