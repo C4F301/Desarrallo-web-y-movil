@@ -75,7 +75,7 @@ async def crear_orden(
     total_calculado = 0.0
     items_guardados = []
 
-# se consulta de cada item en la base de datos para el precio oficial
+# se consulta de cada item en la base de
     for item in pedido.items:
 
         p_id = item.product_id or item.id
@@ -100,7 +100,7 @@ async def crear_orden(
                     precio_item = float(prod["precio"])
 
                 else:
-                    # producto no encontrado en ninguna colección
+
                     raise HTTPException(
                         status_code=404,
                         detail=f"Producto {p_id} no encontrado"
