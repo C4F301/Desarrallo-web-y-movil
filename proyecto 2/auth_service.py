@@ -3,7 +3,6 @@ from contextlib import asynccontextmanager
 import os
 import logging
 import secrets
-# 
 from passlib.context import CryptContext
 from fastapi import FastAPI, HTTPException, Header
 from pydantic import BaseModel
@@ -31,7 +30,8 @@ async def lifespan(app: FastAPI):
     global client, db
     client = AsyncIOMotorClient(MONGODB_URL)
     db = client["pizzeria"]
-    if not await db.users.find_one({"email": "usuario@correo.cl"}):
+    usuario_demo = await db. users.find_one({"email": "usuario@correo.cl"})
+    if not usuario_demo:
         await db.users.insert_one({
             "nombre": "Nombre de usuario",
             "email": "usuario@correo.cl",
@@ -39,6 +39,9 @@ async def lifespan(app: FastAPI):
             "password": pwd_context.hash("123"),  #hace que la contraseña se guarde encriptada
             "roles": ["cliente"]
         })
+
+        log.info("Usuario de prueba")
+    
     log.info("Conectado a MongoDB (%s) base=pizzeria coleccion=users", MONGODB_URL)
     yield
     client.close()
@@ -60,7 +63,12 @@ class IntrospectionRequest(BaseModel):
 def _corto(token: str) -> str:
     return token[:6] + "..."
 
-def _crear_sesion(user_id: str, email: str, roles: list) -> str:
+def _crear_sesion(
+    user_id: str, 
+    email: str, 
+    roles: list
+) -> str:
+    
     access_token = secrets.token_urlsafe(32)
     expiration = datetime.now(timezone.utc) + timedelta(minutes=60)
     SESSIONS[access_token] = {
@@ -75,21 +83,24 @@ def _crear_sesion(user_id: str, email: str, roles: list) -> str:
 async def register(req: RegisterRequest):
     log.info("Registro solicitado para email=%s", req.email)
     log.info("MongoDB: db.users.find_one(email=%s)", req.email)
-    if await db.users.find_one({"email": req.email}):
+    if existente:
         log.warning("Registro RECHAZADO: email=%s ya existe -> 400", req.email)
         raise HTTPException(status_code=400, detail="El correo ya está registrado")
 
     # --
     roles = ["cliente"]
+    
     res = await db.users.insert_one({
         "nombre": req.nombre,
         "email": req.email,
         "password": pwd_context.hash(req.password), 
         "roles": roles
     })
+    
     nuevo_id = str(res.inserted_id)
     access_token = _crear_sesion(nuevo_id, req.email, roles)
-    log.info("MongoDB: usuario insertado en db.users _id=%s email=%s (auto-login token=%s)", nuevo_id, req.email, _corto(access_token))
+    log.info("Usuario registrado %s"), req.email)
+    # log.info("MongoDB: usuario insertado en db.users _id=%s email=%s (auto-login token=%s)", nuevo_id, req.email, _corto(access_token))
 
     return {
         "id": nuevo_id,
@@ -103,7 +114,7 @@ async def register(req: RegisterRequest):
 @app.post("/login")
 async def login(req: LoginRequest):
     log.info("Login solicitado para usuario=%s", req.username)
-    log.info("MongoDB: db.users.find_one(email=%s)", req.username)
+    #log.info("MongoDB: db.users.find_one(email=%s)", req.username)
     user = await db.users.find_one({"email": req.username})
     if not user or not pwd_context.verify(req.password, user["password"]): #hace la verificación de la contraseña encriptada
         log.warning("Login FALLIDO usuario=%s -> 401", req.username)
@@ -112,7 +123,8 @@ async def login(req: LoginRequest):
     user_id = str(user["_id"])
     roles = user.get("roles", ["cliente"])
     access_token = _crear_sesion(user_id, req.username, roles)
-    log.info("Login OK usuario=%s user_id=%s roles=%s token=%s", req.username, user_id, roles, _corto(access_token))
+    log.info("Login OK usuario=%s user_id=%s", req.username, user_id)
+    #log.info("Login OK usuario=%s user_id=%s roles=%s token=%s", req.username, user_id, roles, _corto(access_token))
 
     return {
         "access_token": access_token,
@@ -124,14 +136,18 @@ async def login(req: LoginRequest):
 def introspect(req: IntrospectionRequest, x_gateway_auth_secret: str = Header(default="")):
     log.info("Gateway pide validación de token=%s", _corto(req.token))
     if not secrets.compare_digest(x_gateway_auth_secret, AUTH_INTROSPECTION_SECRET):
-        log.warning("Secreto del Gateway INVÁLIDO -> 403")
+        log.warning("Secreto del Gateway INVÁLIDO")
         raise HTTPException(status_code=403, detail="Gateway no autorizado")
-    log.info("Secreto del Gateway verificado OK")
+    # log.info("Secreto del Gateway verificado OK")
 
     session = SESSIONS.get(req.token)
-    if not session or datetime.now(timezone.utc) > session["expires_at"]:
-        log.warning("Token %s inválido o expirado -> active=false", _corto(req.token))
+    
+    if not session:
         return {"active": False}
 
-    log.info("Token %s ACTIVO user_id=%s roles=%s -> active=true", _corto(req.token), session["user_id"], session["roles"])
-    return {"active": True, **session}
+    if datetime.now(timezone.utc) > session["expires_at"]:
+        return {"active": False}
+
+    return {"active": True,
+        **session
+    }
