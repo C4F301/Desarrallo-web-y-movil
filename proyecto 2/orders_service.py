@@ -64,11 +64,16 @@ async def crear_orden(
     validar_secreto_gateway(x_gateway_secret, "/orders")
     logger.info(f"Crear orden: {len(pedido.items)} item(s), usuario={x_user_id or 'desconocido'}")
 
-    PRECIOS_BASE_CUSTOM = {"mediana": 7000, "familiar": 10000, "familiar xl": 13000}
+    PRECIOS_BASE_CUSTOM = {
+        "mediana": 7000, 
+        "familiar": 10000, 
+        "familiar xl": 13000
+    }
+    
     PRECIO_EXTRA = 1000
 
-    ################
     total_calculado = 0.0
+    items_guardados = []
 
     for item in pedido.items:
 
@@ -101,7 +106,6 @@ async def crear_orden(
                     )
 
             except HTTPException:
-
                 raise
 
             except Exception as e:
@@ -140,59 +144,35 @@ async def crear_orden(
                 detail=f"No se encontró el precio oficial del producto {p_id}"
             )
 
-        total_calculado += (
-            precio_item * item.cantidad
-        )
-
-    items_guardados = []
-
-    for item in pedido.items:
-
-    ##############
+        total_calculado += precio_item * item.cantidad
 
         items_guardados.append({
-
-            "product_id": item.product_id or item.id,
-
+            "product_id": p_id,
             "cantidad": item.cantidad,
-
             "personalizada": (
                 item.personalizada.model_dump()
                 if item.personalizada
                 else None
             )
-
         })
 
     #################
 
     doc_orden = {
-
         "items": items_guardados,
-
         "tipo_entrega": pedido.tipo_entrega,
-
         "direccion": pedido.direccion,
-
         "local_id": pedido.local_id,
-
         "cliente_id": x_user_id or None,
-
         "total": total_calculado,
-
         "estado": "PENDIENTE_PAGO"
-
     }
 
     try:
 
-        logger.info(
-            f"MongoDB insert_one en 'orders' (total={total_calculado}, cliente={x_user_id})"
-        )
+        logger.info(f"MongoDB insert_one en 'orders' (total={total_calculado}, cliente={x_user_id})")
 
-        res = await db.orders.insert_one(
-            doc_orden
-        )
+        res = await db.orders.insert_one(doc_orden)
 
         nuevo_id = str(res.inserted_id)
 
@@ -212,17 +192,13 @@ async def crear_orden(
         )
 
     return {
-
         "id": nuevo_id,
-
         "estado": "PENDIENTE_PAGO",
-
         "total": total_calculado,
-
         "moneda": "CLP"
 
     }
-##################
+
 @app.post("/contact", status_code=status.HTTP_201_CREATED)
 async def registrar_contacto(datos: dict, x_gateway_secret: str = Header(default="")):
     validar_secreto_gateway(x_gateway_secret, "/contact")
@@ -235,7 +211,6 @@ async def registrar_contacto(datos: dict, x_gateway_secret: str = Header(default
         "estado": "RECIBIDO"
     }
 
-# VER SI FUNCIONA O SE QUITA 
 
 @app.get("/orders/{order_id}")
 async def obtener_orden(
@@ -277,6 +252,3 @@ async def obtener_orden(
             status_code=500,
             detail="Error obteniendo pedido"
         )
-
-# VER SI FUNCIONA O SE QUITA 
-
