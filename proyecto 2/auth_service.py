@@ -99,7 +99,7 @@ async def register(req: RegisterRequest):
     
     nuevo_id = str(res.inserted_id)
     access_token = _crear_sesion(nuevo_id, req.email, roles)
-    log.info("Usuario registrado %s"), req.email)
+    log.info("Usuario registrado %s", req.email)
     # log.info("MongoDB: usuario insertado en db.users _id=%s email=%s (auto-login token=%s)", nuevo_id, req.email, _corto(access_token))
 
     return {
