@@ -1,216 +1,196 @@
-from typing import List, Optional
 from fastapi import FastAPI, HTTPException, Header, status
-from pydantic import BaseModel
 from motor.motor_asyncio import AsyncIOMotorClient
 from contextlib import asynccontextmanager
+from pydantic import BaseModel, Field
 from bson import ObjectId
 import logging
 import os
 
 logging.basicConfig(
     level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] [orders_service] %(message)s"
+    format="%(asctime)s [ORDERS] %(message)s"
 )
-logger = logging.getLogger(__name__)
+
+log = logging.getLogger("orders")
 
 MONGODB_URL = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
 SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido")
 
-client: AsyncIOMotorClient = None
+client = None
 db = None
 
-def validar_secreto_gateway(x_gateway_secret: str, ruta: str) -> None:
-    if not x_gateway_secret or x_gateway_secret != SHARED_SECRET:
-        logger.warning(f"403 Forbidden en {ruta}: X-Gateway-Secret invalido o ausente")
-        raise HTTPException(status_code=403, detail="Acceso no autorizado al backend")
-    logger.info(f"Secreto OK en {ruta}: X-Gateway-Secret validado")
+PRECIOS_TAMANO = {
+    "mediana": 7000,
+    "familiar": 10000,
+    "familiar xl": 13000
+}
+PRECIO_EXTRA = 1000
+
+
+def validar_gateway(x_gateway_secret: str):
+    if x_gateway_secret != SHARED_SECRET:
+        raise HTTPException(
+            status_code=403,
+            detail="Acceso no autorizado"
+        )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global client, db
     client = AsyncIOMotorClient(MONGODB_URL)
     db = client["pizzeria"]
-    logger.info("Conectado a MongoDB (base de datos: pizzeria)")
+    log.info("Orders conectado a MongoDB")
     yield
     client.close()
-    logger.info("Conexion a MongoDB cerrada")
 
-app = FastAPI(title="Orders Service - La Fornace", lifespan=lifespan)
 
-class PizzaPersonalizadaIn(BaseModel):
-    tamano: Optional[str] = "familiar"
-    salsa: Optional[str] = "bbq"
-    extras: Optional[List[str]] = []
+app = FastAPI(title="Orders Service", lifespan=lifespan)
 
-class ItemPedidoIn(BaseModel):
-    product_id: Optional[str] = None
-    id: Optional[str] = None
-    precio: Optional[float] = None # ignora el precio del frontend y lo calcula en el backend
-    personalizada: Optional[PizzaPersonalizadaIn] = None
+
+class PizzaPersonalizada(BaseModel):
+    tamano: str
+    salsa: str
+    extras: list[str] = Field(default_factory=list)
+
+
+class ItemOrden(BaseModel):
+    product_id: str | None = None
+    precio: float | None = None
     cantidad: int = 1
+    personalizada: PizzaPersonalizada | None = None
 
-class CrearPedidoIn(BaseModel):
-    items: List[ItemPedidoIn]
-    tipo_entrega: Optional[str] = "despacho"
-    direccion: Optional[str] = "Av. Siempre Viva 742"
-    local_id: Optional[str] = "casona"
+
+class CrearOrdenRequest(BaseModel):
+    items: list[ItemOrden]
+    tipo_entrega: str = "despacho"
+    direccion: str = ""
+
+
+class ContactRequest(BaseModel):
+    nombre: str
+    email: str
+    asunto: str
+    mensaje: str
+
+
+async def _buscar_producto_oficial(product_id: str) -> dict | None:
+    if ObjectId.is_valid(product_id):
+        oid = ObjectId(product_id)
+        prod = await db.pizzas.find_one({"_id": oid}) or await db.combos.find_one({"_id": oid})
+        if prod:
+            return prod
+    return await db.pizzas.find_one({"id": product_id}) or await db.combos.find_one({"id": product_id})
+
 
 @app.post("/orders", status_code=status.HTTP_201_CREATED)
 async def crear_orden(
-    pedido: CrearPedidoIn,
+    orden: CrearOrdenRequest,
     x_gateway_secret: str = Header(default=""),
     x_user_id: str = Header(default=""),
+    x_username: str = Header(default="")
 ):
-    validar_secreto_gateway(x_gateway_secret, "/orders")
-    logger.info(f"Crear orden: {len(pedido.items)} item(s), usuario={x_user_id or 'desconocido'}")
+    validar_gateway(x_gateway_secret)
 
-    PRECIOS_BASE_CUSTOM = {
-        "mediana": 7000, 
-        "familiar": 10000, 
-        "familiar xl": 13000
-    }
-    
-    PRECIO_EXTRA = 1000
+    if not orden.items:
+        raise HTTPException(
+            status_code=400,
+            detail="La orden debe tener al menos un producto"
+        )
 
-    total_calculado = 0.0
-    items_guardados = []
+    items_procesados = []
+    total = 0
 
-# se consulta de cada item en la base de
-    for item in pedido.items:
+    for item in orden.items:
+        if item.cantidad <= 0:
+            raise HTTPException(status_code=400, detail="La cantidad debe ser mayor a 0")
 
-        p_id = item.product_id or item.id
-        precio_item = 0.0
+        if item.personalizada is not None:
+            tamano_norm = item.personalizada.tamano.strip().lower()
+            if tamano_norm not in PRECIOS_TAMANO:
+                raise HTTPException(status_code=400, detail=f"Tamaño no válido: {item.personalizada.tamano}")
 
-        if p_id and db is not None:
+            precio_unitario = PRECIOS_TAMANO[tamano_norm] + len(item.personalizada.extras) * PRECIO_EXTRA
+            subtotal = precio_unitario * item.cantidad
+            total += subtotal
 
-            try:
+            items_procesados.append({
+                "tipo": "personalizada",
+                "nombre": f"Pizza personalizada ({tamano_norm})",
+                "tamano": tamano_norm,
+                "salsa": item.personalizada.salsa,
+                "extras": item.personalizada.extras,
+                "precio_unitario": precio_unitario,
+                "cantidad": item.cantidad,
+                "subtotal": subtotal
+            })
 
-                prod = await db.pizzas.find_one({
-                    "_id": ObjectId(p_id)
-                })
-                
-                if not prod:
-
-                    prod = await db.combos.find_one({
-                        "_id": ObjectId(p_id)
-                    })
-
-                if prod and "precio" in prod:
-
-                    precio_item = float(prod["precio"])
-
-                else:
-
-                    raise HTTPException(
-                        status_code=404,
-                        detail=f"Producto {p_id} no encontrado"
-                    )
-
-            except HTTPException:
-                raise
-
-            except Exception as e:
-
-                logger.error(
-                    f"Error consultando producto {p_id}: {e}"
-                )
-
+        elif item.product_id:
+            producto = await _buscar_producto_oficial(item.product_id)
+            if not producto:
                 raise HTTPException(
-                    status_code=503,
-                    detail="No fue posible consultar el catálogo"
+                    status_code=404,
+                    detail=f"Producto no encontrado en catálogo: {item.product_id}"
                 )
 
-        if precio_item == 0.0 and item.personalizada:
+            precio_unitario = float(producto["precio"])
+            subtotal = precio_unitario * item.cantidad
+            total += subtotal
 
-            tamano_key = (
-                item.personalizada.tamano or "familiar"
-            ).lower()
+            items_procesados.append({
+                "tipo": "catalogo",
+                "product_id": str(producto["_id"]),
+                "nombre": producto["nombre"],
+                "precio_unitario": precio_unitario,
+                "cantidad": item.cantidad,
+                "subtotal": subtotal
+            })
+        else:
+            raise HTTPException(status_code=400, detail="Item inválido en la orden")
 
-            base = PRECIOS_BASE_CUSTOM.get(
-                tamano_key,
-                10000
-            )
-
-            extras_costo = (
-                len(item.personalizada.extras or [])
-                * PRECIO_EXTRA
-            )
-
-            precio_item = base + extras_costo
-
-        if precio_item == 0.0:
-
-            raise HTTPException(
-                status_code=400,
-                detail=f"No se encontró el precio oficial del producto {p_id}"
-            )
-
-        total_calculado += precio_item * item.cantidad
-
-        items_guardados.append({
-            "product_id": p_id,
-            "cantidad": item.cantidad,
-            "personalizada": (
-                item.personalizada.model_dump()
-                if item.personalizada
-                else None
-            )
-        })
-
-    #################
-
-    doc_orden = {
-        "items": items_guardados,
-        "tipo_entrega": pedido.tipo_entrega,
-        "direccion": pedido.direccion,
-        "local_id": pedido.local_id,
-        "cliente_id": x_user_id or None,
-        "total": total_calculado,
+    doc = {
+        "user_id": x_user_id,
+        "username": x_username,
+        "items": items_procesados,
+        "tipo_entrega": orden.tipo_entrega,
+        "direccion": orden.direccion,
+        "total": total,
+        "moneda": "CLP",
         "estado": "PENDIENTE_PAGO"
     }
 
-    try:
-
-        logger.info(f"MongoDB insert_one en 'orders' (total={total_calculado}, cliente={x_user_id})")
-
-        res = await db.orders.insert_one(doc_orden)
-
-        nuevo_id = str(res.inserted_id)
-
-        logger.info(
-            f"MongoDB insert_one en 'orders' exitoso: _id={nuevo_id}"
-        )
-
-    except Exception as e:
-
-        logger.error(
-            f"MongoDB ERROR al insertar la orden: {e}"
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="No se pudo guardar el pedido en la base de datos"
-        )
+    res = await db.orders.insert_one(doc)
+    order_id = str(res.inserted_id)
+    log.info("Orden creada id=%s user=%s total=%s", order_id, x_username, total)
 
     return {
-        "id": nuevo_id,
-        "estado": "PENDIENTE_PAGO",
-        "total": total_calculado,
-        "moneda": "CLP"
-
+        "id": order_id,
+        "total": total,
+        "moneda": "CLP",
+        "estado": "PENDIENTE_PAGO"
     }
 
-@app.post("/contact", status_code=status.HTTP_201_CREATED)
-async def registrar_contacto(datos: dict, x_gateway_secret: str = Header(default="")):
-    validar_secreto_gateway(x_gateway_secret, "/contact")
 
-    if db is not None:
-        res = await db.contactos.insert_one(datos)
-        logger.info(f"MongoDB insert_one en 'contactos' exitoso: _id={res.inserted_id}")
-    return {
-        "id": str(res.inserted_id) if db is not None else "msg_01",
-        "estado": "RECIBIDO"
-    }
+@app.patch("/orders/{order_id}/pagar")
+async def marcar_orden_pagada(
+    order_id: str,
+    x_gateway_secret: str = Header(default="")
+):
+    validar_gateway(x_gateway_secret)
+
+    if not ObjectId.is_valid(order_id):
+        raise HTTPException(status_code=400, detail="ID de orden inválido")
+
+    res = await db.orders.update_one(
+        {"_id": ObjectId(order_id)},
+        {"$set": {"estado": "PAGADO"}}
+    )
+
+    if res.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
+
+    log.info("Orden %s actualizada a estado=PAGADO en MongoDB", order_id)
+    return {"id": order_id, "estado": "PAGADO"}
 
 
 @app.get("/orders/{order_id}")
@@ -218,38 +198,24 @@ async def obtener_orden(
     order_id: str,
     x_gateway_secret: str = Header(default="")
 ):
+    validar_gateway(x_gateway_secret)
 
-    validar_secreto_gateway(
-        x_gateway_secret,
-        f"/orders/{order_id}"
-    )
+    if not ObjectId.is_valid(order_id):
+        raise HTTPException(status_code=400, detail="ID de orden inválido")
 
-    try:
+    orden = await db.orders.find_one({"_id": ObjectId(order_id)})
+    if not orden:
+        raise HTTPException(status_code=404, detail="Orden no encontrada")
 
-        orden = await db.orders.find_one(
-            {"_id": ObjectId(order_id)}
-        )
+    orden["id"] = str(orden.pop("_id"))
+    return orden
 
-        if not orden:
-            raise HTTPException(
-                status_code=404,
-                detail="Pedido no encontrado"
-            )
 
-        orden["_id"] = str(orden["_id"])
-
-        return orden
-
-    except HTTPException:
-        raise
-
-    except Exception as e:
-
-        logger.error(
-            f"Error obteniendo pedido {order_id}: {e}"
-        )
-
-        raise HTTPException(
-            status_code=500,
-            detail="Error obteniendo pedido"
-        )
+@app.post("/contact", status_code=status.HTTP_201_CREATED)
+async def guardar_contacto(
+    datos: ContactRequest,
+    x_gateway_secret: str = Header(default="")
+):
+    validar_gateway(x_gateway_secret)
+    res = await db.contacts.insert_one(datos.model_dump())
+    return {"id": str(res.inserted_id), "status": "recibido"}

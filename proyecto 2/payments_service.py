@@ -3,203 +3,118 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from contextlib import asynccontextmanager
 from pydantic import BaseModel
 from bson import ObjectId
-import os
+from datetime import datetime, timezone
 import logging
+import os
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [PAYMENTS] %(message)s")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [PAYMENTS] %(message)s"
+)
+
 log = logging.getLogger("payments")
+
 MONGODB_URL = os.getenv("MONGODB_URL", "mongodb://localhost:27017")
 SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido")
 
 client = None
 db = None
 
-def validar_gateway(secret: str):
-    if secret != SHARED_SECRET:
-        raise HTTPException(status_code=403, detail="Acceso no autorizado")
+
+def validar_gateway(x_gateway_secret: str):
+    if x_gateway_secret != SHARED_SECRET:
+        raise HTTPException(
+            status_code=403,
+            detail="Acceso no autorizado"
+        )
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global client, db
     client = AsyncIOMotorClient(MONGODB_URL)
     db = client["pizzeria"]
-    log.info("Payments Service conectado")
+    log.info("Payments conectado a MongoDB")
     yield
     client.close()
 
-app = FastAPI(
-    title="Payments Service",
-    lifespan=lifespan
-)
 
+app = FastAPI(title="Payments Service", lifespan=lifespan)
 
-class TarjetaIn(BaseModel):
-    titular: str
-    numero: str
-    vencimiento: str
-    cvv: str
 
 class CrearPagoRequest(BaseModel):
     order_id: str
-    card_id: str
     monto: float
     moneda: str = "CLP"
+    metodo: str = "TARJETA"
+    titular: str = ""
+    ultimos_4: str = ""
+    expiracion: str = ""
 
-@app.post(
-    "/cards",
-    status_code=status.HTTP_201_CREATED
-)
-async def registrar_tarjeta(
-    tarjeta: TarjetaIn,
-    x_gateway_secret: str = Header(default="")
-):
 
-    validar_gateway(x_gateway_secret)
-    ultimos4 = tarjeta.numero[-4:]
-    doc = {
-        "titular": tarjeta.titular,
-        "numero": tarjeta.numero,
-        "ultimos4": ultimos4,
-        "vencimiento": tarjeta.vencimiento
-    }
-
-    try:
-        res = await db.cards.insert_one(doc)
-        return {
-            "id": str(res.inserted_id),
-            "titular": tarjeta.titular,
-            "ultimos4": ultimos4,
-            "mensaje": "Tarjeta registrada correctamente"
-        }
-
-    except Exception as e:
-        log.error(f"Error registrando tarjeta: {e}")
-        raise HTTPException(
-            status_code=503,
-            detail="No fue posible registrar la tarjeta"
-        )
-
-@app.get("/cards")
-async def listar_tarjetas(
-    x_gateway_secret: str = Header(default="")
-):
-
-    validar_gateway(x_gateway_secret)
-    tarjetas = []
-    async for card in db.cards.find():
-
-        tarjetas.append({
-            "id": str(card["_id"]),
-            "titular": card.get("titular"),
-            "ultimos4": card.get("ultimos4"),
-            "vencimiento": card.get("vencimiento")
-        })
-
-    return tarjetas
-
-@app.post(
-    "/payments",
-    status_code=status.HTTP_201_CREATED
-)
+@app.post("/payments", status_code=status.HTTP_201_CREATED)
 async def crear_pago(
     datos: CrearPagoRequest,
     x_gateway_secret: str = Header(default="")
 ):
-
     validar_gateway(x_gateway_secret)
 
+    pago = {
+        "order_id": datos.order_id,
+        "monto": datos.monto,
+        "moneda": datos.moneda,
+        "metodo": datos.metodo,
+        "titular": datos.titular,
+        "ultimos_4": datos.ultimos_4,
+        "expiracion": datos.expiracion,
+        "estado": "PAGADO",
+        "fecha_pago": datetime.now(timezone.utc).isoformat()
+    }
+
     try:
+        res = await db.payments.insert_one(pago)
 
-        tarjeta = await db.cards.find_one({
-            "_id": ObjectId(datos.card_id)
-        })
-
-        if not tarjeta:
-
-            raise HTTPException(
-                status_code=404,
-                detail="Tarjeta no encontrada"
+        # Actualizar también el estado del pedido en la colección 'orders' a PAGADO
+        if ObjectId.is_valid(datos.order_id):
+            await db.orders.update_one(
+                {"_id": ObjectId(datos.order_id)},
+                {"$set": {
+                    "estado": "PAGADO",
+                    "metodo_pago": datos.metodo,
+                    "tarjeta_ultimos_4": datos.ultimos_4,
+                    "payment_id": str(res.inserted_id)
+                }}
             )
 
-        pedido = await db.orders.find_one({
-            "_id": ObjectId(datos.order_id)
-        })
-
-        if not pedido:
-
-            raise HTTPException(
-                status_code=404,
-                detail="Pedido no encontrado"
-            )
-
-        pago = {
-
-            "order_id": datos.order_id,
-
-            "card_id": datos.card_id,
-
-            "monto": datos.monto,
-
-            "moneda": datos.moneda,
-
-            "estado": "APROBADO"
-        }
-
-        resultado = await db.payments.insert_one(
-            pago
-        )
-
-        await db.orders.update_one(
-            {
-                "_id": ObjectId(datos.order_id)
-            },
-            {
-                "$set": {
-                    "estado": "PAGADO"
-                }
-            }
-        )
+        log.info(f"Pago PAGADO en MongoDB _id={res.inserted_id} order_id={datos.order_id}")
 
         return {
-
-            "id": str(resultado.inserted_id),
-
+            "id": str(res.inserted_id),
             "order_id": datos.order_id,
-
-            "card_id": datos.card_id,
-
             "monto": datos.monto,
-
             "moneda": datos.moneda,
-
-            "estado": "APROBADO"
+            "metodo": datos.metodo,
+            "titular": datos.titular,
+            "ultimos_4": datos.ultimos_4,
+            "estado": "PAGADO"
         }
 
-    except HTTPException:
-
-        raise
-
     except Exception as e:
-
-        log.error(
-            f"Error creando pago: {e}"
-        )
-
+        log.error(f"Error guardando pago: {e}")
         raise HTTPException(
             status_code=503,
-            detail="No fue posible procesar el pago"
+            detail="Error guardando el pago"
         )
+
 
 @app.get("/payments/{order_id}")
 async def obtener_pago(
     order_id: str,
     x_gateway_secret: str = Header(default="")
 ):
-
     validar_gateway(x_gateway_secret)
-    pago = await db.payments.find_one({
-        "order_id": order_id
-    })
+
+    pago = await db.payments.find_one({"order_id": order_id})
 
     if not pago:
         raise HTTPException(
@@ -210,8 +125,10 @@ async def obtener_pago(
     return {
         "id": str(pago["_id"]),
         "order_id": pago["order_id"],
-        "card_id": pago["card_id"],
         "monto": pago["monto"],
         "moneda": pago.get("moneda", "CLP"),
+        "metodo": pago.get("metodo", "TARJETA"),
+        "titular": pago.get("titular", ""),
+        "ultimos_4": pago.get("ultimos_4", ""),
         "estado": pago["estado"]
     }

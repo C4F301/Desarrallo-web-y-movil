@@ -91,6 +91,77 @@ function asegurarModalCuenta() {
     document.body.insertAdjacentHTML("beforeend", modalHtml);
 }
 
+// ===== Inyectar Modal de Pago con Tarjeta =====
+function asegurarModalPagoTarjeta() {
+    if (document.getElementById("modalPagoTarjeta")) return;
+
+    const modalPagoHtml = `
+    <div class="modal fade" id="modalPagoTarjeta" tabindex="-1" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header bg-dark text-white">
+                    <h5 class="modal-title"><i class="fa fa-credit-card text-warning me-2"></i> Método de Pago: Tarjeta</h5>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <form id="formPagoTarjeta" onsubmit="procesarPagoTarjeta(event)">
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">Tipo de Tarjeta</label>
+                            <select id="tarjetaTipo" class="form-select">
+                                <option value="TARJETA_CREDITO">Tarjeta de Crédito</option>
+                                <option value="TARJETA_DEBITO">Tarjeta de Débito</option>
+                            </select>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">Titular de la Tarjeta</label>
+                            <input type="text" id="tarjetaTitular" class="form-control" placeholder="Ej: Juan Pérez" required>
+                        </div>
+                        <div class="mb-3">
+                            <label class="form-label fw-bold">Número de Tarjeta</label>
+                            <input type="text" id="tarjetaNumero" class="form-control" maxlength="19" placeholder="0000 0000 0000 0000" required>
+                        </div>
+                        <div class="row g-2 mb-3">
+                            <div class="col-6">
+                                <label class="form-label fw-bold">Fecha Expiración</label>
+                                <input type="text" id="tarjetaExpiracion" class="form-control" maxlength="5" placeholder="MM/AA" required>
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label fw-bold">CVV</label>
+                                <input type="password" id="tarjetaCvv" class="form-control" maxlength="4" placeholder="123" required>
+                            </div>
+                        </div>
+                        <div class="alert alert-light border d-flex justify-content-between align-items-center">
+                            <span class="fw-bold">Total a pagar:</span>
+                            <span class="h5 mb-0 text-success fw-bold">$<span id="montoModalTarjeta">0</span> CLP</span>
+                        </div>
+                        <button type="submit" id="btnConfirmarPago" class="btn btn-success w-100 fw-bold">
+                            <i class="fa fa-lock me-1"></i> Pagar Ahora
+                        </button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>`;
+
+    document.body.insertAdjacentHTML("beforeend", modalPagoHtml);
+
+    // Formateo automático de número de tarjeta (XXXX XXXX XXXX XXXX) y vencimiento (MM/AA)
+    const inputNum = document.getElementById("tarjetaNumero");
+    if (inputNum) {
+        inputNum.addEventListener("input", (e) => {
+            const digits = e.target.value.replace(/\D/g, "").slice(0, 16);
+            e.target.value = digits.replace(/(.{4})/g, "$1 ").trim();
+        });
+    }
+    const inputExp = document.getElementById("tarjetaExpiracion");
+    if (inputExp) {
+        inputExp.addEventListener("input", (e) => {
+            const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
+            e.target.value = digits.length > 2 ? digits.slice(0, 2) + "/" + digits.slice(2) : digits;
+        });
+    }
+}
+
 function abrirModalCuenta() {
     asegurarModalCuenta();
     const modalEl = document.getElementById("myModal");
@@ -102,6 +173,7 @@ function abrirModalCuenta() {
 // ===== UI de Sesión y Campo de Dirección en el Carrito =====
 function prepararUIUsuario() {
     asegurarModalCuenta();
+    asegurarModalPagoTarjeta();
 
     const token = leerLS(KEY_TOKEN, null);
     const user = leerLS(KEY_USER, null);
@@ -286,7 +358,7 @@ async function cargarCatalogo() {
     }
 }
 
-// ===== Compra con Dirección (Gateway -> Auth -> Orders -> MongoDB) =====
+// ===== Botón "Finalizar Compra": Valida sesión/dirección y abre Modal de Tarjeta =====
 async function finalizarCompra() {
     const token = leerLS(KEY_TOKEN, null);
     if (!token) {
@@ -299,7 +371,10 @@ async function finalizarCompra() {
         return;
     }
 
-    if (carrito.length === 0) { alert("El carrito está vacío"); return; }
+    if (carrito.length === 0) {
+        alert("El carrito está vacío");
+        return;
+    }
 
     const inputDir = document.getElementById("direccionEntrega");
     const direccion = inputDir ? inputDir.value.trim() : "";
@@ -309,42 +384,150 @@ async function finalizarCompra() {
         return;
     }
 
+    const suma = carrito.reduce((acc, it) => acc + (it.precio * it.cantidad), 0);
+    asegurarModalPagoTarjeta();
+
+    const montoEl = document.getElementById("montoModalTarjeta");
+    if (montoEl) montoEl.textContent = clp(suma);
+
+    // Cerrar offcanvas del carrito para mostrar el modal de pago limpio
+    const offcanvasEl = document.getElementById("carritoOffcanvas");
+    if (offcanvasEl && window.bootstrap) {
+        const ocInst = bootstrap.Offcanvas.getInstance(offcanvasEl);
+        if (ocInst) ocInst.hide();
+    }
+
+    const modalEl = document.getElementById("modalPagoTarjeta");
+    if (modalEl && window.bootstrap) {
+        bootstrap.Modal.getOrCreateInstance(modalEl).show();
+    }
+}
+
+// ===== Procesar Pago con Tarjeta -> Guarda Orden + Pago en MongoDB con estado PAGADO =====
+async function procesarPagoTarjeta(ev) {
+    ev.preventDefault();
+
+    const token = leerLS(KEY_TOKEN, null);
+    if (!token) {
+        exigirCuenta("Tu sesión expiró. Inicia sesión nuevamente.");
+        return;
+    }
+
+    const inputDir = document.getElementById("direccionEntrega");
+    const direccion = inputDir ? inputDir.value.trim() : "";
+    if (!direccion) {
+        alert("Por favor ingresa tu dirección de entrega.");
+        if (inputDir) inputDir.focus();
+        return;
+    }
+
+    const tipoTarjeta = document.getElementById("tarjetaTipo")?.value || "TARJETA";
+    const titular = (document.getElementById("tarjetaTitular")?.value || "").trim();
+    const numTarjeta = (document.getElementById("tarjetaNumero")?.value || "").replace(/\s+/g, "");
+    const expiracion = (document.getElementById("tarjetaExpiracion")?.value || "").trim();
+    const cvv = (document.getElementById("tarjetaCvv")?.value || "").trim();
+
+    if (numTarjeta.length < 13) {
+        alert("Ingresa un número de tarjeta válido.");
+        return;
+    }
+    if (cvv.length < 3) {
+        alert("Ingresa un CVV válido.");
+        return;
+    }
+
+    const ultimos4 = numTarjeta.slice(-4);
+    const btn = document.getElementById("btnConfirmarPago");
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<i class="fa fa-spinner fa-spin me-1"></i> Procesando pago...';
+    }
+
     const items = carrito.map(it => it.tipo === "custom"
         ? { personalizada: it.personalizada, cantidad: it.cantidad }
         : { product_id: it.id, precio: it.precio, cantidad: it.cantidad });
 
     try {
-        const res = await fetch(`${API}/orders/orders`, {
+        // 1. Crear orden en Orders Service
+        const resOrden = await fetch(`${API}/orders/orders`, {
             method: "POST",
-            headers: { "Content-Type": "application/json", "Authorization": "Bearer " + token },
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + token
+            },
             body: JSON.stringify({
                 items,
                 tipo_entrega: "despacho",
                 direccion: direccion
             })
         });
-        const data = await res.json().catch(() => ({}));
+        const dataOrden = await resOrden.json().catch(() => ({}));
 
-        if (res.status === 401) {
-            borrarLS(KEY_TOKEN); borrarLS(KEY_USER);
+        if (resOrden.status === 401) {
+            borrarLS(KEY_TOKEN);
+            borrarLS(KEY_USER);
             exigirCuenta("Tu sesión expiró. Inicia sesión nuevamente.");
             return;
         }
-        if (!res.ok) {
-            alert("No se pudo crear el pedido: " + (data.detail || res.status));
+        if (!resOrden.ok) {
+            alert("No se pudo crear el pedido: " + (dataOrden.detail || resOrden.status));
             return;
         }
-        alert(
-            "¡Pedido creado en MongoDB!\n" +
-            "ID: " + data.id + "\n" +
-            "Dirección: " + direccion + "\n" +
-            "Total: $" + clp(data.total) + " " + data.moneda
-        );
+
+        // 2. Registrar pago en Payments Service (guarda tarjeta en db.payments y pasa orden a PAGADO)
+        const resPago = await fetch(`${API}/payments/payments`, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Authorization": "Bearer " + token
+            },
+            body: JSON.stringify({
+                order_id: dataOrden.id,
+                monto: dataOrden.total,
+                moneda: dataOrden.moneda || "CLP",
+                metodo: tipoTarjeta,
+                titular: titular,
+                ultimos_4: ultimos4,
+                expiracion: expiracion
+            })
+        });
+        const dataPago = await resPago.json().catch(() => ({}));
+
+        if (!resPago.ok) {
+            alert("Pedido creado (" + dataOrden.id + "), pero falló el pago: " + (dataPago.detail || resPago.status));
+            return;
+        }
+
+        // 3. Limpiar carrito, resetear formulario y cerrar modal
         carrito = [];
         if (inputDir) inputDir.value = "";
         renderCarrito();
+
+        const formPago = document.getElementById("formPagoTarjeta");
+        if (formPago) formPago.reset();
+
+        const modalEl = document.getElementById("modalPagoTarjeta");
+        if (modalEl && window.bootstrap) {
+            const modalInst = bootstrap.Modal.getInstance(modalEl);
+            if (modalInst) modalInst.hide();
+        }
+
+        alert(
+            "¡Pago realizado con éxito!\n" +
+            "Estado en MongoDB: " + dataPago.estado + "\n" +
+            "ID Pedido: " + dataOrden.id + "\n" +
+            "ID Pago: " + dataPago.id + "\n" +
+            "Tarjeta: **** " + ultimos4 + " (" + titular + ")\n" +
+            "Dirección: " + direccion + "\n" +
+            "Total: $" + clp(dataPago.monto) + " " + dataPago.moneda
+        );
     } catch (e) {
         alert("No se pudo conectar con el API Gateway.");
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fa fa-lock me-1"></i> Pagar Ahora';
+        }
     }
 }
 
