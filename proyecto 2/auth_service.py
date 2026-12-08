@@ -9,9 +9,9 @@ from pydantic import BaseModel
 from motor.motor_asyncio import AsyncIOMotorClient
 
 # se agrego esto
-pwd_context = CryptContext (
-    schemes = ["bcrypt"],
-    deprecated = "auto"
+pwd_context = CryptContext(
+    schemes=["bcrypt"],
+    deprecated="auto"
 )
 ######
 
@@ -30,13 +30,13 @@ async def lifespan(app: FastAPI):
     global client, db
     client = AsyncIOMotorClient(MONGODB_URL)
     db = client["pizzeria"]
-    usuario_demo = await db. users.find_one({"email": "usuario@correo.cl"})
+    usuario_demo = await db.users.find_one({"email": "usuario@correo.cl"})
     if not usuario_demo:
         await db.users.insert_one({
             "nombre": "Nombre de usuario",
             "email": "usuario@correo.cl",
             # --
-            "password": pwd_context.hash("123"),  #hace que la contraseña se guarde encriptada
+            "password": pwd_context.hash("123"),  # hace que la contraseña se guarde encriptada
             "roles": ["cliente"]
         })
 
@@ -83,6 +83,8 @@ def _crear_sesion(
 async def register(req: RegisterRequest):
     log.info("Registro solicitado para email=%s", req.email)
     log.info("MongoDB: db.users.find_one(email=%s)", req.email)
+    
+    existente = await db.users.find_one({"email": req.email})
     if existente:
         log.warning("Registro RECHAZADO: email=%s ya existe -> 400", req.email)
         raise HTTPException(status_code=400, detail="El correo ya está registrado")
@@ -100,7 +102,6 @@ async def register(req: RegisterRequest):
     nuevo_id = str(res.inserted_id)
     access_token = _crear_sesion(nuevo_id, req.email, roles)
     log.info("Usuario registrado %s", req.email)
-    # log.info("MongoDB: usuario insertado en db.users _id=%s email=%s (auto-login token=%s)", nuevo_id, req.email, _corto(access_token))
 
     return {
         "id": nuevo_id,
@@ -114,9 +115,8 @@ async def register(req: RegisterRequest):
 @app.post("/login")
 async def login(req: LoginRequest):
     log.info("Login solicitado para usuario=%s", req.username)
-    #log.info("MongoDB: db.users.find_one(email=%s)", req.username)
     user = await db.users.find_one({"email": req.username})
-    if not user or not pwd_context.verify(req.password, user["password"]): #hace la verificación de la contraseña encriptada
+    if not user or not pwd_context.verify(req.password, user["password"]):  # hace la verificación de la contraseña encriptada
         log.warning("Login FALLIDO usuario=%s -> 401", req.username)
         raise HTTPException(status_code=401, detail="Credenciales inválidas o cuenta no creada")
 
@@ -124,7 +124,6 @@ async def login(req: LoginRequest):
     roles = user.get("roles", ["cliente"])
     access_token = _crear_sesion(user_id, req.username, roles)
     log.info("Login OK usuario=%s user_id=%s", req.username, user_id)
-    #log.info("Login OK usuario=%s user_id=%s roles=%s token=%s", req.username, user_id, roles, _corto(access_token))
 
     return {
         "access_token": access_token,
@@ -138,7 +137,6 @@ def introspect(req: IntrospectionRequest, x_gateway_auth_secret: str = Header(de
     if not secrets.compare_digest(x_gateway_auth_secret, AUTH_INTROSPECTION_SECRET):
         log.warning("Secreto del Gateway INVÁLIDO")
         raise HTTPException(status_code=403, detail="Gateway no autorizado")
-    # log.info("Secreto del Gateway verificado OK")
 
     session = SESSIONS.get(req.token)
     
@@ -148,6 +146,7 @@ def introspect(req: IntrospectionRequest, x_gateway_auth_secret: str = Header(de
     if datetime.now(timezone.utc) > session["expires_at"]:
         return {"active": False}
 
-    return {"active": True,
+    return {
+        "active": True,
         **session
     }
