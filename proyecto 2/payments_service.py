@@ -115,16 +115,33 @@ async def crear_pago(
         })
 
         if not tarjeta:
+
             raise HTTPException(
                 status_code=404,
                 detail="Tarjeta no encontrada"
             )
 
+        pedido = await db.orders.find_one({
+            "_id": ObjectId(datos.order_id)
+        })
+
+        if not pedido:
+
+            raise HTTPException(
+                status_code=404,
+                detail="Pedido no encontrado"
+            )
+
         pago = {
+
             "order_id": datos.order_id,
+
             "card_id": datos.card_id,
+
             "monto": datos.monto,
+
             "moneda": datos.moneda,
+
             "estado": "APROBADO"
         }
 
@@ -132,19 +149,42 @@ async def crear_pago(
             pago
         )
 
+        await db.orders.update_one(
+            {
+                "_id": ObjectId(datos.order_id)
+            },
+            {
+                "$set": {
+                    "estado": "PAGADO"
+                }
+            }
+        )
+
         return {
+
             "id": str(resultado.inserted_id),
+
             "order_id": datos.order_id,
+
+            "card_id": datos.card_id,
+
             "monto": datos.monto,
+
             "moneda": datos.moneda,
+
             "estado": "APROBADO"
         }
 
     except HTTPException:
+
         raise
 
     except Exception as e:
-        log.error(f"Error creando pago: {e}")
+
+        log.error(
+            f"Error creando pago: {e}"
+        )
+
         raise HTTPException(
             status_code=503,
             detail="No fue posible procesar el pago"
