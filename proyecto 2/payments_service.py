@@ -50,17 +50,113 @@ class CrearPagoRequest(BaseModel):
     titular: str = ""
     ultimos_4: str = ""
     expiracion: str = ""
+    usuario_email: str = ""
+
+
+@app.get("/payments/tarjeta-usuario")
+async def obtener_tarjeta_usuario(
+    x_gateway_secret: str = Header(default=""),
+    x_user_id: str = Header(default="")
+):
+    validar_gateway(x_gateway_secret)
+
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="Usuario no autenticado")
+
+    if ObjectId.is_valid(x_user_id):
+        usuario = await db.users.find_one({"_id": ObjectId(x_user_id)})
+        if usuario and usuario.get("ultima_tarjeta"):
+            return {
+                "tiene_tarjeta": True,
+                "tarjeta": usuario["ultima_tarjeta"]
+            }
+
+    return {"tiene_tarjeta": False, "tarjeta": None}
+
+
+@app.delete("/payments/tarjeta-usuario")
+async def eliminar_tarjeta_usuario(
+    x_gateway_secret: str = Header(default=""),
+    x_user_id: str = Header(default="")
+):
+    validar_gateway(x_gateway_secret)
+
+    if not x_user_id:
+        raise HTTPException(status_code=401, detail="Usuario no autenticado")
+
+    if not ObjectId.is_valid(x_user_id):
+        raise HTTPException(status_code=400, detail="ID de usuario inválido")
+
+    # 1. Eliminar la tarjeta vinculada en la colección 'users'
+    res_user = await db.users.update_one(
+        {"_id": ObjectId(x_user_id)},
+        {
+            "$unset": {"ultima_tarjeta": ""},
+            "$set": {"tarjetas_vinculadas": []}
+        }
+    )
+
+    # 2. Eliminar los datos de la tarjeta (titular, ultimos_4, expiracion) en 'payments' del usuario
+    res_payments = await db.payments.update_many(
+        {"user_id": x_user_id},
+        {
+            "$unset": {
+                "titular": "",
+                "ultimos_4": "",
+                "expiracion": ""
+            },
+            "$set": {
+                "tarjeta_eliminada": True
+            }
+        }
+    )
+
+    # 3. Limpiar también los últimos 4 dígitos en 'orders' del usuario
+    await db.orders.update_many(
+        {"user_id": x_user_id},
+        {"$unset": {"tarjeta_ultimos_4": ""}}
+    )
+
+    log.info(
+        f"Tarjeta eliminada para user_id={x_user_id} | "
+        f"users={res_user.modified_count}, payments={res_payments.modified_count}"
+    )
+
+    return {
+        "eliminada": True,
+        "user_id": x_user_id,
+        "pagos_actualizados": res_payments.modified_count,
+        "mensaje": "Tarjeta eliminada de users y payments correctamente"
+    }
 
 
 @app.post("/payments", status_code=status.HTTP_201_CREATED)
 async def crear_pago(
     datos: CrearPagoRequest,
-    x_gateway_secret: str = Header(default="")
+    x_gateway_secret: str = Header(default=""),
+    x_user_id: str = Header(default="")
 ):
     validar_gateway(x_gateway_secret)
 
+    if not x_user_id:
+        raise HTTPException(
+            status_code=401,
+            detail="Usuario no identificado para vincular el pago y la tarjeta"
+        )
+
+    ahora = datetime.now(timezone.utc).isoformat()
+
+    tarjeta_vinculada = {
+        "metodo": datos.metodo,
+        "titular": datos.titular,
+        "ultimos_4": datos.ultimos_4,
+        "expiracion": datos.expiracion
+    }
+
     pago = {
         "order_id": datos.order_id,
+        "user_id": x_user_id,
+        "usuario_email": datos.usuario_email,
         "monto": datos.monto,
         "moneda": datos.moneda,
         "metodo": datos.metodo,
@@ -68,29 +164,45 @@ async def crear_pago(
         "ultimos_4": datos.ultimos_4,
         "expiracion": datos.expiracion,
         "estado": "PAGADO",
-        "fecha_pago": datetime.now(timezone.utc).isoformat()
+        "fecha_pago": ahora
     }
 
     try:
+        # 1. Insertar pago en colección 'payments' vinculado al user_id
         res = await db.payments.insert_one(pago)
 
-        # Actualizar también el estado del pedido en la colección 'orders' a PAGADO
+        # 2. Vincular la tarjeta al perfil del usuario en la colección 'users'
+        filtro_usuario = {"_id": ObjectId(x_user_id)} if ObjectId.is_valid(x_user_id) else {"email": datos.usuario_email}
+        await db.users.update_one(
+            filtro_usuario,
+            {
+                "$addToSet": {"tarjetas_vinculadas": tarjeta_vinculada},
+                "$set": {"ultima_tarjeta": {**tarjeta_vinculada, "actualizada_en": ahora}}
+            }
+        )
+
+        # 3. Actualizar el pedido en 'orders' a PAGADO
         if ObjectId.is_valid(datos.order_id):
             await db.orders.update_one(
                 {"_id": ObjectId(datos.order_id)},
                 {"$set": {
                     "estado": "PAGADO",
+                    "user_id": x_user_id,
                     "metodo_pago": datos.metodo,
                     "tarjeta_ultimos_4": datos.ultimos_4,
                     "payment_id": str(res.inserted_id)
                 }}
             )
 
-        log.info(f"Pago PAGADO en MongoDB _id={res.inserted_id} order_id={datos.order_id}")
+        log.info(
+            f"Pago PAGADO _id={res.inserted_id} order_id={datos.order_id} "
+            f"vinculado a user_id={x_user_id} (tarjeta ****{datos.ultimos_4})"
+        )
 
         return {
             "id": str(res.inserted_id),
             "order_id": datos.order_id,
+            "user_id": x_user_id,
             "monto": datos.monto,
             "moneda": datos.moneda,
             "metodo": datos.metodo,
@@ -110,7 +222,8 @@ async def crear_pago(
 @app.get("/payments/{order_id}")
 async def obtener_pago(
     order_id: str,
-    x_gateway_secret: str = Header(default="")
+    x_gateway_secret: str = Header(default=""),
+    x_user_id: str = Header(default="")
 ):
     validar_gateway(x_gateway_secret)
 
@@ -125,6 +238,7 @@ async def obtener_pago(
     return {
         "id": str(pago["_id"]),
         "order_id": pago["order_id"],
+        "user_id": pago.get("user_id", ""),
         "monto": pago["monto"],
         "moneda": pago.get("moneda", "CLP"),
         "metodo": pago.get("metodo", "TARJETA"),

@@ -27,6 +27,7 @@ function estaLogueado() { return Boolean(leerLS(KEY_TOKEN, null)); }
 
 let carrito = leerLS(KEY_CARRITO, []);
 let catalogo = {};
+let tarjetaUsuarioActual = null;
 
 // ===== Inyectar Modal de Cuenta si la página no lo tiene =====
 function asegurarModalCuenta() {
@@ -91,7 +92,7 @@ function asegurarModalCuenta() {
     document.body.insertAdjacentHTML("beforeend", modalHtml);
 }
 
-// ===== Inyectar Modal de Pago con Tarjeta =====
+// ===== Inyectar Modal de Pago con Tarjeta (Solo se muestra si el usuario aún no tiene tarjeta) =====
 function asegurarModalPagoTarjeta() {
     if (document.getElementById("modalPagoTarjeta")) return;
 
@@ -145,7 +146,6 @@ function asegurarModalPagoTarjeta() {
 
     document.body.insertAdjacentHTML("beforeend", modalPagoHtml);
 
-    // Formateo automático de número de tarjeta (XXXX XXXX XXXX XXXX) y vencimiento (MM/AA)
     const inputNum = document.getElementById("tarjetaNumero");
     if (inputNum) {
         inputNum.addEventListener("input", (e) => {
@@ -170,6 +170,88 @@ function abrirModalCuenta() {
     }
 }
 
+// ===== Consultar y Renderizar Tarjeta Vinculada en el Carrito =====
+function actualizarBannerTarjeta() {
+    const banner = document.getElementById("bannerTarjetaVinculada");
+    if (!banner) return;
+
+    if (tarjetaUsuarioActual && tarjetaUsuarioActual.ultimos_4) {
+        banner.className = "alert alert-light border d-flex justify-content-between align-items-center py-2 px-2 mb-3 small";
+        banner.innerHTML = `
+            <div>
+                <i class="fa fa-credit-card text-success me-1"></i>
+                <strong>Tarjeta:</strong> **** ${esc(tarjetaUsuarioActual.ultimos_4)}
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-danger py-0 px-2" onclick="quitarTarjetaUsuario()">
+                <i class="fa fa-trash"></i> Quitar
+            </button>`;
+    } else {
+        banner.className = "d-none";
+        banner.innerHTML = "";
+    }
+}
+
+async function cargarTarjetaUsuario() {
+    const token = leerLS(KEY_TOKEN, null);
+    if (!token) {
+        tarjetaUsuarioActual = null;
+        actualizarBannerTarjeta();
+        return;
+    }
+
+    try {
+        const res = await fetch(`${API}/payments/payments/tarjeta-usuario`, {
+            method: "GET",
+            headers: { "Authorization": "Bearer " + token }
+        });
+        if (res.ok) {
+            const data = await res.json();
+            tarjetaUsuarioActual = (data.tiene_tarjeta && data.tarjeta) ? data.tarjeta : null;
+        } else {
+            tarjetaUsuarioActual = null;
+        }
+    } catch (e) {
+        tarjetaUsuarioActual = null;
+    }
+    actualizarBannerTarjeta();
+}
+
+async function quitarTarjetaUsuario() {
+    const token = leerLS(KEY_TOKEN, null);
+    if (!token) {
+        exigirCuenta("Debes iniciar sesión para administrar tu tarjeta.");
+        return;
+    }
+
+    if (!confirm("¿Deseas quitar la tarjeta vinculada de tu cuenta?")) return;
+
+    try {
+        const res = await fetch(`${API}/payments/payments/tarjeta-usuario`, {
+            method: "DELETE",
+            headers: { "Authorization": "Bearer " + token }
+        });
+
+        if (res.status === 401) {
+            borrarLS(KEY_TOKEN);
+            borrarLS(KEY_USER);
+            exigirCuenta("Tu sesión expiró. Inicia sesión nuevamente.");
+            return;
+        }
+
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            alert("No se pudo quitar la tarjeta: " + (err.detail || res.status));
+            return;
+        }
+
+        tarjetaUsuarioActual = null;
+        actualizarBannerTarjeta();
+        alert("Tarjeta eliminada de tu cuenta y actualizada en MongoDB. En tu próxima compra podrás ingresar una nueva.");
+    } catch (e) {
+        alert("No se pudo conectar con el API Gateway.");
+    }
+}
+
 // ===== UI de Sesión y Campo de Dirección en el Carrito =====
 function prepararUIUsuario() {
     asegurarModalCuenta();
@@ -191,6 +273,7 @@ function prepararUIUsuario() {
                 borrarLS(KEY_TOKEN);
                 borrarLS(KEY_USER);
                 carrito = [];
+                tarjetaUsuarioActual = null;
                 guardarLS(KEY_CARRITO, carrito);
                 alert("Sesión cerrada.");
                 window.location.reload();
@@ -208,11 +291,15 @@ function prepararUIUsuario() {
         }
     }
 
-    // Insertar campo de dirección en el offcanvas del carrito si aún no existe
     const totalEl = document.getElementById("totalCarrito");
     if (totalEl && !document.getElementById("direccionEntrega")) {
         const contenedorTotal = totalEl.closest(".border-top");
         if (contenedorTotal) {
+            const divBanner = document.createElement("div");
+            divBanner.id = "bannerTarjetaVinculada";
+            divBanner.className = "d-none";
+            contenedorTotal.insertBefore(divBanner, contenedorTotal.firstChild);
+
             const divDir = document.createElement("div");
             divDir.className = "mb-3";
             divDir.innerHTML = `
@@ -221,7 +308,7 @@ function prepararUIUsuario() {
                 </label>
                 <input type="text" id="direccionEntrega" class="form-control form-control-sm"
                     placeholder="Ej: Fernández Concha 700, Las Condes" required>`;
-            contenedorTotal.insertBefore(divDir, contenedorTotal.firstChild);
+            contenedorTotal.insertBefore(divDir, divBanner);
         }
     }
 }
@@ -310,7 +397,7 @@ function agregarPizzaPersonalizada() {
     }
 }
 
-// ===== Catálogo Público (Todos pueden ver, solo logueados compran) =====
+// ===== Catálogo Público =====
 function tarjetaProducto(p) {
     const id = p._id || p.id;
     const logueado = estaLogueado();
@@ -358,7 +445,104 @@ async function cargarCatalogo() {
     }
 }
 
-// ===== Botón "Finalizar Compra": Valida sesión/dirección y abre Modal de Tarjeta =====
+// ===== Ejecutar Orden + Pago en Backend =====
+async function ejecutarCompraConTarjeta(datosTarjeta, direccion) {
+    const token = leerLS(KEY_TOKEN, null);
+    const usuarioEmail = leerLS(KEY_USER, "");
+
+    const items = carrito.map(it => it.tipo === "custom"
+        ? { personalizada: it.personalizada, cantidad: it.cantidad }
+        : { product_id: it.id, precio: it.precio, cantidad: it.cantidad });
+
+    // 1. Crear orden en Orders Service
+    const resOrden = await fetch(`${API}/orders/orders`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({
+            items,
+            tipo_entrega: "despacho",
+            direccion: direccion
+        })
+    });
+    const dataOrden = await resOrden.json().catch(() => ({}));
+
+    if (resOrden.status === 401) {
+        borrarLS(KEY_TOKEN);
+        borrarLS(KEY_USER);
+        exigirCuenta("Tu sesión expiró. Inicia sesión nuevamente.");
+        return;
+    }
+    if (!resOrden.ok) {
+        alert("No se pudo crear el pedido: " + (dataOrden.detail || resOrden.status));
+        return;
+    }
+
+    // 2. Registrar pago en Payments Service vinculado al usuario
+    const resPago = await fetch(`${API}/payments/payments`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({
+            order_id: dataOrden.id,
+            monto: dataOrden.total,
+            moneda: dataOrden.moneda || "CLP",
+            metodo: datosTarjeta.metodo,
+            titular: datosTarjeta.titular,
+            ultimos_4: datosTarjeta.ultimos_4,
+            expiracion: datosTarjeta.expiracion,
+            usuario_email: usuarioEmail
+        })
+    });
+    const dataPago = await resPago.json().catch(() => ({}));
+
+    if (!resPago.ok) {
+        alert("Pedido creado (" + dataOrden.id + "), pero falló el pago: " + (dataPago.detail || resPago.status));
+        return;
+    }
+
+    // Guardar referencia local de la tarjeta vinculada y refrescar banner
+    tarjetaUsuarioActual = datosTarjeta;
+    actualizarBannerTarjeta();
+
+    // 3. Limpiar carrito y cerrar modales/offcanvas
+    carrito = [];
+    const inputDir = document.getElementById("direccionEntrega");
+    if (inputDir) inputDir.value = "";
+    renderCarrito();
+
+    const formPago = document.getElementById("formPagoTarjeta");
+    if (formPago) formPago.reset();
+
+    const modalEl = document.getElementById("modalPagoTarjeta");
+    if (modalEl && window.bootstrap) {
+        const modalInst = bootstrap.Modal.getInstance(modalEl);
+        if (modalInst) modalInst.hide();
+    }
+
+    const offcanvasEl = document.getElementById("carritoOffcanvas");
+    if (offcanvasEl && window.bootstrap) {
+        const ocInst = bootstrap.Offcanvas.getInstance(offcanvasEl);
+        if (ocInst) ocInst.hide();
+    }
+
+    alert(
+        "¡Pago realizado con éxito!\n" +
+        "Estado en MongoDB: " + dataPago.estado + "\n" +
+        "ID Pedido: " + dataOrden.id + "\n" +
+        "ID Pago: " + dataPago.id + "\n" +
+        "Usuario vinculado: " + (usuarioEmail || dataPago.user_id) + "\n" +
+        "Tarjeta utilizada: **** " + datosTarjeta.ultimos_4 + " (" + datosTarjeta.titular + ")\n" +
+        "Dirección: " + direccion + "\n" +
+        "Total: $" + clp(dataPago.monto) + " " + dataPago.moneda
+    );
+}
+
+// ===== Botón "Finalizar Compra": Solo pide tarjeta la primera vez =====
 async function finalizarCompra() {
     const token = leerLS(KEY_TOKEN, null);
     if (!token) {
@@ -384,13 +568,39 @@ async function finalizarCompra() {
         return;
     }
 
+    try {
+        const resTarjeta = await fetch(`${API}/payments/payments/tarjeta-usuario`, {
+            method: "GET",
+            headers: {
+                "Authorization": "Bearer " + token
+            }
+        });
+
+        if (resTarjeta.status === 401) {
+            borrarLS(KEY_TOKEN);
+            borrarLS(KEY_USER);
+            exigirCuenta("Tu sesión expiró. Inicia sesión nuevamente.");
+            return;
+        }
+
+        const dataTarjeta = await resTarjeta.json().catch(() => ({ tiene_tarjeta: false }));
+
+        if (resTarjeta.ok && dataTarjeta.tiene_tarjeta && dataTarjeta.tarjeta) {
+            tarjetaUsuarioActual = dataTarjeta.tarjeta;
+            actualizarBannerTarjeta();
+            await ejecutarCompraConTarjeta(dataTarjeta.tarjeta, direccion);
+            return;
+        }
+    } catch (e) {
+        // Si falla la consulta previa, abre el modal normalmente
+    }
+
     const suma = carrito.reduce((acc, it) => acc + (it.precio * it.cantidad), 0);
     asegurarModalPagoTarjeta();
 
     const montoEl = document.getElementById("montoModalTarjeta");
     if (montoEl) montoEl.textContent = clp(suma);
 
-    // Cerrar offcanvas del carrito para mostrar el modal de pago limpio
     const offcanvasEl = document.getElementById("carritoOffcanvas");
     if (offcanvasEl && window.bootstrap) {
         const ocInst = bootstrap.Offcanvas.getInstance(offcanvasEl);
@@ -403,7 +613,7 @@ async function finalizarCompra() {
     }
 }
 
-// ===== Procesar Pago con Tarjeta -> Guarda Orden + Pago en MongoDB con estado PAGADO =====
+// ===== Submit del Modal de Tarjeta (Primera compra) =====
 async function procesarPagoTarjeta(ev) {
     ev.preventDefault();
 
@@ -436,91 +646,19 @@ async function procesarPagoTarjeta(ev) {
         return;
     }
 
-    const ultimos4 = numTarjeta.slice(-4);
     const btn = document.getElementById("btnConfirmarPago");
     if (btn) {
         btn.disabled = true;
         btn.innerHTML = '<i class="fa fa-spinner fa-spin me-1"></i> Procesando pago...';
     }
 
-    const items = carrito.map(it => it.tipo === "custom"
-        ? { personalizada: it.personalizada, cantidad: it.cantidad }
-        : { product_id: it.id, precio: it.precio, cantidad: it.cantidad });
-
     try {
-        // 1. Crear orden en Orders Service
-        const resOrden = await fetch(`${API}/orders/orders`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + token
-            },
-            body: JSON.stringify({
-                items,
-                tipo_entrega: "despacho",
-                direccion: direccion
-            })
-        });
-        const dataOrden = await resOrden.json().catch(() => ({}));
-
-        if (resOrden.status === 401) {
-            borrarLS(KEY_TOKEN);
-            borrarLS(KEY_USER);
-            exigirCuenta("Tu sesión expiró. Inicia sesión nuevamente.");
-            return;
-        }
-        if (!resOrden.ok) {
-            alert("No se pudo crear el pedido: " + (dataOrden.detail || resOrden.status));
-            return;
-        }
-
-        // 2. Registrar pago en Payments Service (guarda tarjeta en db.payments y pasa orden a PAGADO)
-        const resPago = await fetch(`${API}/payments/payments`, {
-            method: "POST",
-            headers: {
-                "Content-Type": "application/json",
-                "Authorization": "Bearer " + token
-            },
-            body: JSON.stringify({
-                order_id: dataOrden.id,
-                monto: dataOrden.total,
-                moneda: dataOrden.moneda || "CLP",
-                metodo: tipoTarjeta,
-                titular: titular,
-                ultimos_4: ultimos4,
-                expiracion: expiracion
-            })
-        });
-        const dataPago = await resPago.json().catch(() => ({}));
-
-        if (!resPago.ok) {
-            alert("Pedido creado (" + dataOrden.id + "), pero falló el pago: " + (dataPago.detail || resPago.status));
-            return;
-        }
-
-        // 3. Limpiar carrito, resetear formulario y cerrar modal
-        carrito = [];
-        if (inputDir) inputDir.value = "";
-        renderCarrito();
-
-        const formPago = document.getElementById("formPagoTarjeta");
-        if (formPago) formPago.reset();
-
-        const modalEl = document.getElementById("modalPagoTarjeta");
-        if (modalEl && window.bootstrap) {
-            const modalInst = bootstrap.Modal.getInstance(modalEl);
-            if (modalInst) modalInst.hide();
-        }
-
-        alert(
-            "¡Pago realizado con éxito!\n" +
-            "Estado en MongoDB: " + dataPago.estado + "\n" +
-            "ID Pedido: " + dataOrden.id + "\n" +
-            "ID Pago: " + dataPago.id + "\n" +
-            "Tarjeta: **** " + ultimos4 + " (" + titular + ")\n" +
-            "Dirección: " + direccion + "\n" +
-            "Total: $" + clp(dataPago.monto) + " " + dataPago.moneda
-        );
+        await ejecutarCompraConTarjeta({
+            metodo: tipoTarjeta,
+            titular: titular,
+            ultimos_4: numTarjeta.slice(-4),
+            expiracion: expiracion
+        }, direccion);
     } catch (e) {
         alert("No se pudo conectar con el API Gateway.");
     } finally {
@@ -643,6 +781,7 @@ async function enviarContacto(ev, form) {
 document.addEventListener("DOMContentLoaded", () => {
     prepararUIUsuario();
     renderCarrito();
+    cargarTarjetaUsuario();
     cargarCatalogo();
     iniciarCuenta();
 });

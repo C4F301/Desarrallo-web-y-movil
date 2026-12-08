@@ -19,14 +19,12 @@ app.add_middleware(
 
 AUTH_URL = os.getenv("AUTH_URL", "http://127.0.0.1:8001")
 INVENTORY_URL = os.getenv("INVENTORY_URL", "http://127.0.0.1:8002")
-ORDERS_URL = os.getenv("ORDERS_URL", "http://127.0.0.1:8003") # NUEVO
-CLIENTS_URL = os.getenv("CLIENTS_URL","http://127.0.0.1:8004") # NUEVO
-PAYMENTS_URL = os.getenv("PAYMENTS_URL","http://127.0.0.1:8005")
-SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido") #lo que hace es que el gateway y los microservicios tengan un secreto compartido para que puedan comunicarse entre ellos de manera segura.
+ORDERS_URL = os.getenv("ORDERS_URL", "http://127.0.0.1:8003")
+CLIENTS_URL = os.getenv("CLIENTS_URL", "http://127.0.0.1:8004")
+PAYMENTS_URL = os.getenv("PAYMENTS_URL", "http://127.0.0.1:8005")
+SHARED_SECRET = os.getenv("BACKEND_SHARED_SECRET", "mi_secreto_compartido")
 AUTH_INTROSPECTION_SECRET = os.getenv("AUTH_INTROSPECTION_SECRET", "demo-secret")
 
-# El catálogo (inventory GET), login, registro y contacto son públicos.
-# Comprar (orders POST) exige autenticación validada con Auth Service.
 def es_publica(service: str, path: str, method: str) -> bool:
     if service == "auth" and path in ("login", "register") and method == "POST":
         return True
@@ -48,12 +46,14 @@ def describir_operacion_bd(service: str, path: str, method: str) -> str:
     if service == "clients":
         return "operacion sobre coleccion 'clients'"
     if service == "payments":
-        return "operaciones sobre coleccion 'payments'"
+        return "operaciones sobre coleccion 'payments' y tarjeta vinculada en 'users'"
     return f"operación {method} en servicio '{service}'"
 
 ROLES_REQUERIDOS = {
     ("orders", "POST"): {"cliente", "admin"},
     ("payments", "POST"): {"cliente", "admin"},
+    ("payments", "GET"): {"cliente", "admin"},
+    ("payments", "DELETE"): {"cliente", "admin"},
     ("clients", "GET"): {"cliente", "admin"},
     ("clients", "PUT"): {"cliente", "admin"},
 }
